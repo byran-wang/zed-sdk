@@ -76,25 +76,30 @@ int main(int argc, char **argv) {
     string depth_directory_name(directory_name+"/DEPTH");
     createDirectory(depth_directory_name);
 
-    Mat image, depth_map;
+    Mat l_image, r_image, depth_image;
     // Main Loop 
     while (1) {        
         // Check that a new image is successfully acquired
         if (zed.grab() == ERROR_CODE::SUCCESS) {
 
-            // retrieve current Image
-            zed.retrieveImage(image, VIEW::LEFT, MEM::CPU, res);
-
+            // retrieve left Image
+            zed.retrieveImage(l_image, VIEW::LEFT, MEM::CPU, res);
             // save the image in PNG with the image timestamp as name
-            auto timestamp = image.timestamp.getMilliseconds();
-            image.write((image_directory_name+"/"+to_string(timestamp)+".png").c_str());
+            auto timestamp = l_image.timestamp.getMilliseconds();
+
+            l_image.write((image_directory_name+"/"+to_string(timestamp)+"_l.png").c_str());
+
+            zed.retrieveImage(r_image, VIEW::RIGHT, MEM::CPU, res);
+            r_image.write((image_directory_name+"/"+to_string(timestamp)+"_r.png").c_str());            
 
             // retrieve current depth map directly in 16bits (millimeter to be saved as png)
-            zed.retrieveMeasure(depth_map, MEASURE::DEPTH_U16_MM, MEM::CPU, res);
-            depth_map.write((depth_directory_name+"/"+to_string(timestamp)+".png").c_str());
+            zed.retrieveImage(depth_image, VIEW::DEPTH, MEM::CPU, res);
+            depth_image.write((depth_directory_name+"/"+to_string(timestamp)+".png").c_str());
 
             // display the current image
-            cv::imshow("Image", cv::Mat((int) image.getHeight(), (int) image.getWidth(), CV_8UC4, image.getPtr<sl::uchar1>(sl::MEM::CPU)));
+            cv::imshow("Left Image", cv::Mat((int) l_image.getHeight(), (int) l_image.getWidth(), CV_8UC4, l_image.getPtr<sl::uchar1>(sl::MEM::CPU)));
+            cv::imshow("Right Image", cv::Mat((int) r_image.getHeight(), (int) r_image.getWidth(), CV_8UC4, r_image.getPtr<sl::uchar1>(sl::MEM::CPU)));
+            cv::imshow("Depth", cv::Mat((int) depth_image.getHeight(), (int) depth_image.getWidth(), CV_8UC4, depth_image.getPtr<sl::uchar1>(sl::MEM::CPU)));
             auto k = cv::waitKey(20);
             if(k=='q') break;
         }

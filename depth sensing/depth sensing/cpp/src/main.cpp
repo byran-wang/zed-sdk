@@ -101,6 +101,32 @@ int main(int argc, char **argv) {
                     std::cout << "Current .ply file saving succeed" << std::endl;                
                 else
                     std::cout << "Current .ply file saving failed" << std::endl;
+                
+                sl::Mat depth_to_save;
+
+                zed.retrieveMeasure(depth_to_save, MEASURE::DEPTH);
+                write_suceed = depth_to_save.write("depth.png");
+                if(write_suceed == sl::ERROR_CODE::SUCCESS)
+                    std::cout << "Current depth.png saving succeed" << std::endl;                
+                else
+                    std::cout << "Current depth.png saving failed" << std::endl;
+
+                sl::Mat l_image_to_save;
+                zed.retrieveImage(l_image_to_save, VIEW::LEFT);
+                write_suceed = l_image_to_save.write("left_image.png");
+                if(write_suceed == sl::ERROR_CODE::SUCCESS)
+                    std::cout << "Current left_image.png file saving succeed" << std::endl;                
+                else
+                    std::cout << "Current left_image.png file saving failed" << std::endl;
+
+                sl::Mat r_image_to_save;
+                zed.retrieveImage(r_image_to_save, VIEW::RIGHT);
+                write_suceed = r_image_to_save.write("right_image.png");
+                if(write_suceed == sl::ERROR_CODE::SUCCESS)
+                    std::cout << "Current right_image.png saving succeed" << std::endl;                
+                else
+                    std::cout << "Current right_image.png saving failed" << std::endl;                 
+
             }
         }
     }
