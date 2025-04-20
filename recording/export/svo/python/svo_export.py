@@ -40,7 +40,19 @@ def progress_bar(percent_done, bar_length=50):
     sys.stdout.write('[%s] %i%s\r' % (bar, percent_done, '%'))
     sys.stdout.flush()
 
+def save_depth(depth, filename):
+    depth = np.nan_to_num(depth, nan=0.0)
+    depth[depth > 8.0] = 0
+    # Set depth to 0 if NaN
+    depth_scaled = (depth / opt.depth_scale).astype(np.uint16)
+    depth_lsb = np.bitwise_and(depth_scaled, 0xFF)  # Least significant byte
+    depth_msb = np.right_shift(depth_scaled, 8)  # Most significant byte
+    depth_encoded = np.zeros((depth.shape[0], depth.shape[1], 3), dtype=np.uint8)
+    depth_encoded[..., 2] = depth_lsb
+    depth_encoded[..., 1] = depth_msb
 
+    cv2.imwrite(filename, depth_encoded)
+    
 def main():
     # Get input parameters
     svo_input_path = opt.input_svo_file
@@ -66,7 +78,7 @@ def main():
     init_params = sl.InitParameters()
     init_params.set_from_svo_file(svo_input_path)
     init_params.svo_real_time_mode = False  # Don't convert in realtime
-    init_params.coordinate_units = sl.UNIT.MILLIMETER  # Use milliliter units (for depth measurements)
+    init_params.coordinate_units = sl.UNIT.METER  # Use milliliter units (for depth measurements)
 
     # Create ZED objects
     zed = sl.Camera()
@@ -78,6 +90,14 @@ def main():
         zed.close()
         exit()
     
+   # Get camera information
+    camera_info = zed.get_camera_information()
+    
+    calibration_params = camera_info.camera_configuration.calibration_parameters
+    print(f"left: fx {calibration_params.left_cam.fx} fy {calibration_params.left_cam.fy} cx {calibration_params.left_cam.cx} cy {calibration_params.left_cam.cy}")
+    print(f"right: fx {calibration_params.right_cam.fx} fy {calibration_params.right_cam.fy} cx {calibration_params.right_cam.cx} cy {calibration_params.right_cam.cy}")
+    print(f"baseline: {calibration_params.get_camera_baseline()}")
+
     # Get image size
     image_size = zed.get_camera_information().camera_configuration.resolution
     width = image_size.width
@@ -116,6 +136,9 @@ def main():
         err = zed.grab(rt_param)
         if err == sl.ERROR_CODE.SUCCESS:
             svo_position = zed.get_svo_position()
+            if svo_position % opt.interval != 0:
+                continue
+            svo_save_position = int(svo_position / opt.interval)
 
             # Retrieve SVO images
             zed.retrieve_image(left_image, sl.VIEW.LEFT)
@@ -126,6 +149,8 @@ def main():
                 zed.retrieve_image(right_image, sl.VIEW.DEPTH)
             elif app_type == AppType.LEFT_AND_DEPTH_16:
                 zed.retrieve_measure(depth_image, sl.MEASURE.DEPTH)
+
+            zed.retrieve_measure(depth_image, sl.MEASURE.DEPTH)
 
             if output_as_video:
                 # Copy the left image to the left side of SBS image
@@ -141,18 +166,20 @@ def main():
                 video_writer.write(ocv_image_sbs_rgb)
             else:
                 # Generate file names
-                filename1 = output_dir +"/"+ ("left%s.png" % str(svo_position).zfill(6))
-                filename2 = output_dir +"/"+ (("right%s.png" if app_type == AppType.LEFT_AND_RIGHT
-                                           else "depth%s.png") % str(svo_position).zfill(6))
+                filename1 = output_dir +"/ir/"+ ("%s_left.png" % str(svo_save_position).zfill(4))
+                filename2 = output_dir +"/ir/"+ ("%s_right.png" if app_type == AppType.LEFT_AND_RIGHT
+                                           else "%s_depth.png") % str(svo_save_position).zfill(4)
+                filename3 = output_dir +"/depth/"+ ("%s.png" % str(svo_save_position).zfill(4))
+                
+                os.makedirs(output_dir +"/ir", exist_ok=True)
+                os.makedirs(output_dir +"/depth", exist_ok=True)
                 # Save Left images
                 cv2.imwrite(str(filename1), left_image.get_data())
 
                 if app_type != AppType.LEFT_AND_DEPTH_16:
                     # Save right images
                     cv2.imwrite(str(filename2), right_image.get_data())
-                else:
-                    # Save depth images (convert to uint16)
-                    cv2.imwrite(str(filename2), depth_image.get_data().astype(np.uint16))
+                save_depth(depth_image.get_data(), filename3)
 
             # Display progress
             progress_bar((svo_position + 1) / nb_frames * 100, 30)
@@ -174,7 +201,10 @@ if __name__ == "__main__":
     parser.add_argument('--input_svo_file', type=str, required=True, help='Path to the .svo file')
     parser.add_argument('--output_avi_file', type=str, help='Path to the output .avi file, if mode includes a .avi export', default = '')
     parser.add_argument('--output_path_dir', type = str, help = 'Path to a directory, where .png will be written, if mode includes image sequence export', default = '')
+    parser.add_argument('--interval', type = int, help = 'Interval of frames to save', default = 1)
+    parser.add_argument('--depth_scale', type = float, help = 'Depth scale', default = 0.00012498664727900177)
     opt = parser.parse_args()
+    os.makedirs(opt.output_path_dir, exist_ok=True)
     if opt.mode > 4 or opt.mode < 0 :
         print("Mode shoud be between 0 and 4 included. \n Mode 0 is to export LEFT+RIGHT AVI. \n Mode 1 is to export LEFT+DEPTH_VIEW Avi. \n Mode 2 is to export LEFT+RIGHT image sequence. \n Mode 3 is to export LEFT+DEPTH_View image sequence. \n Mode 4 is to export LEFT+DEPTH_16BIT image sequence.")
         exit()
