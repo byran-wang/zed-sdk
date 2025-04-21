@@ -26,7 +26,7 @@ from pathlib import Path
 import enum
 import argparse
 import os 
-
+import pickle
 class AppType(enum.Enum):
     LEFT_AND_RIGHT = 1
     LEFT_AND_DEPTH = 2
@@ -52,6 +52,10 @@ def save_depth(depth, filename):
     depth_encoded[..., 1] = depth_msb
 
     cv2.imwrite(filename, depth_encoded)
+
+def save_meta(calib_data, filename):
+    with open(filename, 'wb') as f:
+        pickle.dump(calib_data, f)
     
 def main():
     # Get input parameters
@@ -73,7 +77,8 @@ def main():
         sys.stdout.write("Input directory doesn't exist. Check permissions or create it.\n",
                          output_dir, "\n")
         exit()
-
+    print(f"input_svo_file: {svo_input_path}")
+    print(f"output_dir: {output_dir}")
     # Specify SVO path parameter
     init_params = sl.InitParameters()
     init_params.set_from_svo_file(svo_input_path)
@@ -94,10 +99,20 @@ def main():
     camera_info = zed.get_camera_information()
     
     calibration_params = camera_info.camera_configuration.calibration_parameters
-    print(f"left: fx {calibration_params.left_cam.fx} fy {calibration_params.left_cam.fy} cx {calibration_params.left_cam.cx} cy {calibration_params.left_cam.cy}")
-    print(f"right: fx {calibration_params.right_cam.fx} fy {calibration_params.right_cam.fy} cx {calibration_params.right_cam.cx} cy {calibration_params.right_cam.cy}")
-    print(f"baseline: {calibration_params.get_camera_baseline()}")
+    # print(f"left: fx {calibration_params.left_cam.fx} fy {calibration_params.left_cam.fy} cx {calibration_params.left_cam.cx} cy {calibration_params.left_cam.cy}")
+    # print(f"right: fx {calibration_params.right_cam.fx} fy {calibration_params.right_cam.fy} cx {calibration_params.right_cam.cx} cy {calibration_params.right_cam.cy}")
+    # print(f"baseline: {calibration_params.get_camera_baseline()}")
 
+    left_cam_mat = np.array([
+        [calibration_params.left_cam.fx, 0, calibration_params.left_cam.cx],
+        [0, calibration_params.left_cam.fy, calibration_params.left_cam.cy],
+        [0, 0, 1]
+    ])
+    # Create dictionary with camera matrix and other parameters if needed
+    calib_data = {
+        'camMat': left_cam_mat,
+        'baseline': calibration_params.get_camera_baseline()
+    }
     # Get image size
     image_size = zed.get_camera_information().camera_configuration.resolution
     width = image_size.width
@@ -166,20 +181,23 @@ def main():
                 video_writer.write(ocv_image_sbs_rgb)
             else:
                 # Generate file names
-                filename1 = output_dir +"/ir/"+ ("%s_left.png" % str(svo_save_position).zfill(4))
-                filename2 = output_dir +"/ir/"+ ("%s_right.png" if app_type == AppType.LEFT_AND_RIGHT
+                left_filename = output_dir +"/ir/"+ ("%s_left.png" % str(svo_save_position).zfill(4))
+                right_filename = output_dir +"/ir/"+ ("%s_right.png" if app_type == AppType.LEFT_AND_RIGHT
                                            else "%s_depth.png") % str(svo_save_position).zfill(4)
-                filename3 = output_dir +"/depth/"+ ("%s.png" % str(svo_save_position).zfill(4))
+                depth_filename = output_dir +"/depth/"+ ("%s.png" % str(svo_save_position).zfill(4))
+                meta_filename = output_dir +"/meta/"+ ("%s.pkl" % str(svo_save_position).zfill(4))
                 
                 os.makedirs(output_dir +"/ir", exist_ok=True)
                 os.makedirs(output_dir +"/depth", exist_ok=True)
+                os.makedirs(output_dir +"/meta", exist_ok=True)
                 # Save Left images
-                cv2.imwrite(str(filename1), left_image.get_data())
+                cv2.imwrite(str(left_filename), left_image.get_data())
 
                 if app_type != AppType.LEFT_AND_DEPTH_16:
                     # Save right images
-                    cv2.imwrite(str(filename2), right_image.get_data())
-                save_depth(depth_image.get_data(), filename3)
+                    cv2.imwrite(str(right_filename), right_image.get_data())
+                save_depth(depth_image.get_data(), depth_filename)
+                save_meta(calib_data, meta_filename)
 
             # Display progress
             progress_bar((svo_position + 1) / nb_frames * 100, 30)
