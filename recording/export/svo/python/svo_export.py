@@ -111,7 +111,8 @@ def main():
     # Create dictionary with camera matrix and other parameters if needed
     calib_data = {
         'camMat': left_cam_mat,
-        'baseline': calibration_params.get_camera_baseline()
+        'stereo_camMat': left_cam_mat,
+        'stereo_baseline': calibration_params.get_camera_baseline()
     }
     # Get image size
     image_size = zed.get_camera_information().camera_configuration.resolution
