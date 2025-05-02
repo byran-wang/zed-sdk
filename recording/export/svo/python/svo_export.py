@@ -182,6 +182,7 @@ def main():
                 video_writer.write(ocv_image_sbs_rgb)
             else:
                 # Generate file names
+                rgb_filename = output_dir +"/rgb/"+ ("%s.jpg" % str(svo_save_position).zfill(4))
                 left_filename = output_dir +"/ir/"+ ("%s_left.png" % str(svo_save_position).zfill(4))
                 right_filename = output_dir +"/ir/"+ ("%s_right.png" if app_type == AppType.LEFT_AND_RIGHT
                                            else "%s_depth.png") % str(svo_save_position).zfill(4)
@@ -191,8 +192,10 @@ def main():
                 os.makedirs(output_dir +"/ir", exist_ok=True)
                 os.makedirs(output_dir +"/depth", exist_ok=True)
                 os.makedirs(output_dir +"/meta", exist_ok=True)
+                os.makedirs(output_dir +"/rgb", exist_ok=True)
                 # Save Left images
                 cv2.imwrite(str(left_filename), left_image.get_data())
+                cv2.imwrite(str(rgb_filename), left_image.get_data())
 
                 if app_type != AppType.LEFT_AND_DEPTH_16:
                     # Save right images
