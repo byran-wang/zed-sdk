@@ -33,6 +33,114 @@ class AppType(enum.Enum):
     LEFT_AND_DEPTH_16 = 3
 
 
+def build_preprocess_cfg(width, height, cam_mat, opt):
+    """Build resize/crop config and updated intrinsics."""
+    cfg = {
+        "enabled": False,
+        "do_resize": False,
+        "do_crop": False,
+        "resize_width": int(width),
+        "resize_height": int(height),
+        "crop_x0": 0,
+        "crop_y0": 0,
+        "crop_x1": int(width),
+        "crop_y1": int(height),
+        "out_width": int(width),
+        "out_height": int(height),
+        "cam_mat_out": np.array(cam_mat, dtype=np.float32).copy(),
+    }
+
+    K = np.array(cam_mat, dtype=np.float32).copy()
+    cur_w, cur_h = int(width), int(height)
+
+    # Resize first.
+    if opt.resize_width > 0 and opt.resize_height > 0:
+        # If resize value <= 1, treat it as a scale ratio; otherwise as absolute pixels.
+        if opt.resize_width <= 1.0:
+            resize_w = max(1, int(round(float(cur_w) * float(opt.resize_width))))
+        else:
+            resize_w = max(1, int(round(float(opt.resize_width))))
+
+        if opt.resize_height <= 1.0:
+            resize_h = max(1, int(round(float(cur_h) * float(opt.resize_height))))
+        else:
+            resize_h = max(1, int(round(float(opt.resize_height))))
+
+        sx = float(resize_w) / float(cur_w)
+        sy = float(resize_h) / float(cur_h)
+        K[0, 0] *= sx
+        K[1, 1] *= sy
+        K[0, 2] *= sx
+        K[1, 2] *= sy
+        cur_w, cur_h = resize_w, resize_h
+        cfg["do_resize"] = True
+        cfg["resize_width"] = cur_w
+        cfg["resize_height"] = cur_h
+
+    # Crop after resize.
+    crop_w = int(opt.crop_width)
+    crop_h = int(opt.crop_height)
+    if opt.crop_size > 0:
+        if crop_w <= 0:
+            crop_w = int(opt.crop_size)
+        if crop_h <= 0:
+            crop_h = int(opt.crop_size)
+
+    if crop_w > 0 and crop_h > 0:
+        if crop_w > cur_w or crop_h > cur_h:
+            raise ValueError(
+                f"Crop size ({crop_w}x{crop_h}) exceeds image size ({cur_w}x{cur_h})"
+            )
+
+        if opt.crop_mode == "principal":
+            center_x = float(K[0, 2])
+            center_y = float(K[1, 2])
+        else:
+            center_x = 0.5 * float(cur_w)
+            center_y = 0.5 * float(cur_h)
+
+        x0 = int(round(center_x - crop_w / 2.0))
+        y0 = int(round(center_y - crop_h / 2.0))
+        x0 = max(0, min(x0, cur_w - crop_w))
+        y0 = max(0, min(y0, cur_h - crop_h))
+        x1 = x0 + crop_w
+        y1 = y0 + crop_h
+
+        K[0, 2] -= float(x0)
+        K[1, 2] -= float(y0)
+
+        cfg["do_crop"] = True
+        cfg["crop_x0"] = x0
+        cfg["crop_y0"] = y0
+        cfg["crop_x1"] = x1
+        cfg["crop_y1"] = y1
+        cur_w, cur_h = crop_w, crop_h
+
+    cfg["enabled"] = cfg["do_resize"] or cfg["do_crop"]
+    cfg["out_width"] = int(cur_w)
+    cfg["out_height"] = int(cur_h)
+    cfg["cam_mat_out"] = K
+    return cfg
+
+
+def apply_preprocess_color(image, cfg):
+    out = image
+    if cfg["do_resize"]:
+        out = cv2.resize(out, (cfg["resize_width"], cfg["resize_height"]), interpolation=cv2.INTER_LINEAR)
+    if cfg["do_crop"]:
+        out = out[cfg["crop_y0"]:cfg["crop_y1"], cfg["crop_x0"]:cfg["crop_x1"]]
+    return out
+
+
+def apply_preprocess_depth(depth, cfg):
+    out = depth
+    if cfg["do_resize"]:
+        out = cv2.resize(out, (cfg["resize_width"], cfg["resize_height"]), interpolation=cv2.INTER_NEAREST)
+    if cfg["do_crop"]:
+        out = out[cfg["crop_y0"]:cfg["crop_y1"], cfg["crop_x0"]:cfg["crop_x1"]]
+    return out
+
+
 def progress_bar(percent_done, bar_length=50):
     #Display a progress bar
     done_length = int(bar_length * percent_done / 100)
@@ -118,10 +226,21 @@ def main():
     image_size = zed.get_camera_information().camera_configuration.resolution
     width = image_size.width
     height = image_size.height
-    width_sbs = width * 2
+    preprocess_cfg = build_preprocess_cfg(width, height, left_cam_mat, opt)
+    out_width = preprocess_cfg["out_width"]
+    out_height = preprocess_cfg["out_height"]
+    width_sbs = out_width * 2
+    calib_data['camMat'] = preprocess_cfg["cam_mat_out"].copy()
+    calib_data['stereo_camMat'] = preprocess_cfg["cam_mat_out"].copy()
+
+    if preprocess_cfg["enabled"]:
+        print(
+            f"preprocess enabled: {width}x{height} -> {out_width}x{out_height}, "
+            f"resize={preprocess_cfg['do_resize']}, crop={preprocess_cfg['do_crop']}"
+        )
     
     # Prepare side by side image container equivalent to CV_8UC4
-    svo_image_sbs_rgba = np.zeros((height, width_sbs, 4), dtype=np.uint8)
+    svo_image_sbs_rgba = np.zeros((out_height, width_sbs, 4), dtype=np.uint8)
 
     # Prepare single image containers
     left_image = sl.Mat()
@@ -134,7 +253,7 @@ def main():
         video_writer = cv2.VideoWriter(avi_output_path,
                                        cv2.VideoWriter_fourcc('M', '4', 'S', '2'),
                                        max(zed.get_camera_information().camera_configuration.fps, 25),
-                                       (width_sbs, height))
+                                       (width_sbs, out_height))
         if not video_writer.isOpened():
             sys.stdout.write("OpenCV video writer cannot be opened. Please check the .avi file path and write "
                              "permissions.\n")
@@ -168,12 +287,18 @@ def main():
 
             zed.retrieve_measure(depth_image, sl.MEASURE.DEPTH)
 
+            left_np = apply_preprocess_color(left_image.get_data(), preprocess_cfg)
+            right_np = None
+            if app_type != AppType.LEFT_AND_DEPTH_16:
+                right_np = apply_preprocess_color(right_image.get_data(), preprocess_cfg)
+            depth_np = apply_preprocess_depth(depth_image.get_data(), preprocess_cfg)
+
             if output_as_video:
                 # Copy the left image to the left side of SBS image
-                svo_image_sbs_rgba[0:height, 0:width, :] = left_image.get_data()
+                svo_image_sbs_rgba[:, 0:out_width, :] = left_np
 
                 # Copy the right image to the right side of SBS image
-                svo_image_sbs_rgba[0:, width:, :] = right_image.get_data()
+                svo_image_sbs_rgba[:, out_width:, :] = right_np
 
                 # Convert SVO image from RGBA to RGB
                 ocv_image_sbs_rgb = cv2.cvtColor(svo_image_sbs_rgba, cv2.COLOR_RGBA2RGB)
@@ -186,21 +311,21 @@ def main():
                 left_filename = output_dir +"/ir/"+ ("%s_left.png" % str(svo_save_position).zfill(4))
                 right_filename = output_dir +"/ir/"+ ("%s_right.png" if app_type == AppType.LEFT_AND_RIGHT
                                            else "%s_depth.png") % str(svo_save_position).zfill(4)
-                depth_filename = output_dir +"/depth/"+ ("%s.png" % str(svo_save_position).zfill(4))
+                depth_filename = output_dir +"/depth_ZED/"+ ("%s.png" % str(svo_save_position).zfill(4))
                 meta_filename = output_dir +"/meta/"+ ("%s.pkl" % str(svo_save_position).zfill(4))
                 
                 os.makedirs(output_dir +"/ir", exist_ok=True)
-                os.makedirs(output_dir +"/depth", exist_ok=True)
+                os.makedirs(output_dir +"/depth_ZED", exist_ok=True)
                 os.makedirs(output_dir +"/meta", exist_ok=True)
                 os.makedirs(output_dir +"/rgb", exist_ok=True)
                 # Save Left images
-                cv2.imwrite(str(left_filename), left_image.get_data())
-                cv2.imwrite(str(rgb_filename), left_image.get_data())
+                cv2.imwrite(str(left_filename), left_np)
+                cv2.imwrite(str(rgb_filename), left_np)
 
                 if app_type != AppType.LEFT_AND_DEPTH_16:
                     # Save right images
-                    cv2.imwrite(str(right_filename), right_image.get_data())
-                save_depth(depth_image.get_data(), depth_filename)
+                    cv2.imwrite(str(right_filename), right_np)
+                save_depth(depth_np, depth_filename)
                 save_meta(calib_data, meta_filename)
 
             # Display progress
@@ -225,8 +350,23 @@ if __name__ == "__main__":
     parser.add_argument('--output_path_dir', type = str, help = 'Path to a directory, where .png will be written, if mode includes image sequence export', default = '')
     parser.add_argument('--interval', type = int, help = 'Interval of frames to save', default = 1)
     parser.add_argument('--depth_scale', type = float, help = 'Depth scale', default = 0.00012498664727900177)
+    parser.add_argument('--resize_width', type=float, default=-1,
+                        help='Optional resize width before export. <=1 means width scale ratio, >1 means target pixels.')
+    parser.add_argument('--resize_height', type=float, default=-1,
+                        help='Optional resize height before export. <=1 means height scale ratio, >1 means target pixels.')
+    parser.add_argument('--crop_size', type=int, default=-1, help='Optional square crop size after resize')
+    parser.add_argument('--crop_width', type=int, default=-1, help='Optional crop width after resize')
+    parser.add_argument('--crop_height', type=int, default=-1, help='Optional crop height after resize')
+    parser.add_argument('--crop_mode', type=str, default='principal', choices=['principal', 'center'],
+                        help='Crop anchor mode: principal point or image center')
     opt = parser.parse_args()
     os.makedirs(opt.output_path_dir, exist_ok=True)
+    if (opt.resize_width > 0) != (opt.resize_height > 0):
+        print("Please provide both --resize_width and --resize_height, or neither.")
+        exit()
+    if opt.crop_size <= 0 and ((opt.crop_width > 0) != (opt.crop_height > 0)):
+        print("Please provide both --crop_width and --crop_height when --crop_size is not used.")
+        exit()
     if opt.mode > 4 or opt.mode < 0 :
         print("Mode shoud be between 0 and 4 included. \n Mode 0 is to export LEFT+RIGHT AVI. \n Mode 1 is to export LEFT+DEPTH_VIEW Avi. \n Mode 2 is to export LEFT+RIGHT image sequence. \n Mode 3 is to export LEFT+DEPTH_View image sequence. \n Mode 4 is to export LEFT+DEPTH_16BIT image sequence.")
         exit()
