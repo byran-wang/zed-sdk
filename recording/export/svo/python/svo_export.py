@@ -27,6 +27,17 @@ import enum
 import argparse
 import os 
 import pickle
+
+# Make utils_simba importable when this script is launched from this folder.
+_this_file = Path(__file__).resolve()
+for _parent in _this_file.parents:
+    _utils_simba_root = _parent / "third_party" / "utils_simba"
+    if (_utils_simba_root / "utils_simba" / "depth.py").is_file():
+        if str(_utils_simba_root) not in sys.path:
+            sys.path.insert(0, str(_utils_simba_root))
+        break
+
+from utils_simba.depth import save_depth
 class AppType(enum.Enum):
     LEFT_AND_RIGHT = 1
     LEFT_AND_DEPTH = 2
@@ -147,19 +158,6 @@ def progress_bar(percent_done, bar_length=50):
     bar = '=' * done_length + '-' * (bar_length - done_length)
     sys.stdout.write('[%s] %i%s\r' % (bar, percent_done, '%'))
     sys.stdout.flush()
-
-def save_depth(depth, filename):
-    depth = np.nan_to_num(depth, nan=0.0)
-    depth[depth > 8.0] = 0
-    # Set depth to 0 if NaN
-    depth_scaled = (depth / opt.depth_scale).astype(np.uint16)
-    depth_lsb = np.bitwise_and(depth_scaled, 0xFF)  # Least significant byte
-    depth_msb = np.right_shift(depth_scaled, 8)  # Most significant byte
-    depth_encoded = np.zeros((depth.shape[0], depth.shape[1], 3), dtype=np.uint8)
-    depth_encoded[..., 2] = depth_lsb
-    depth_encoded[..., 1] = depth_msb
-
-    cv2.imwrite(filename, depth_encoded)
 
 def save_meta(calib_data, filename):
     with open(filename, 'wb') as f:
@@ -349,7 +347,6 @@ if __name__ == "__main__":
     parser.add_argument('--output_avi_file', type=str, help='Path to the output .avi file, if mode includes a .avi export', default = '')
     parser.add_argument('--output_path_dir', type = str, help = 'Path to a directory, where .png will be written, if mode includes image sequence export', default = '')
     parser.add_argument('--interval', type = int, help = 'Interval of frames to save', default = 1)
-    parser.add_argument('--depth_scale', type = float, help = 'Depth scale', default = 0.00012498664727900177)
     parser.add_argument('--resize_width', type=float, default=-1,
                         help='Optional resize width before export. <=1 means width scale ratio, >1 means target pixels.')
     parser.add_argument('--resize_height', type=float, default=-1,
